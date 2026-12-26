@@ -1,0 +1,164 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>R500 Trade Helper</title>
+<meta name="claude:search" content="A position size calculator for placing MetaTrader 5 trades by hand on a phone. You type the price and stop distance and it shows lot size, stop loss, take profit and where to move a trailing stop. Dark robot style.">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#070b18;--panel:#101830;--line:#24345f;--ink:#eaf2ff;--dim:#93a5cc;--cyan:#35e0ff;--up:#3ee6a0;--down:#ff5d73;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px);background:var(--bg)}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,system-ui,sans-serif}
+main{max-width:460px;margin:auto;padding:16px}
+h1,h2,.big,button{font-family:'Chakra Petch',system-ui,sans-serif}
+h1{font-size:26px;display:flex;gap:12px;align-items:center;margin:8px 0 18px}
+.eye{width:36px;height:24px;border:2px solid var(--cyan);border-radius:8px;position:relative}
+.eye::after{content:"";position:absolute;top:6px;left:4px;width:8px;height:8px;border-radius:50%;background:var(--cyan);box-shadow:0 0 12px var(--cyan);animation:scan 2.4s ease-in-out infinite alternate}
+@keyframes scan{to{left:20px}}
+@media(prefers-reduced-motion:reduce){.eye::after{animation:none}}
+section{border-top:2px solid var(--line);padding:14px 0 6px}
+h2{font-size:19px;margin:0 0 10px}
+label{display:block;color:var(--dim);font-size:13px;margin-bottom:10px}
+input,select{display:block;width:100%;font-size:17px;padding:10px;margin-top:4px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end}
+button{font-size:16px;font-weight:700;padding:12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);width:100%}
+.go{background:var(--cyan);color:#04121a;border-color:var(--cyan)}
+.on{border-color:var(--cyan);box-shadow:inset 0 0 0 2px var(--cyan)}
+.lv{display:flex;justify-content:space-between;padding:11px 12px;border-left:5px solid;background:var(--panel);margin-bottom:4px;font-variant-numeric:tabular-nums}
+.big{font-size:36px;font-weight:700;margin:8px 0 0}
+p{margin:8px 0}
+.dim{color:var(--dim);font-size:13px}
+[hidden]{display:none!important}
+</style>
+<main>
+<h1><span class="eye" aria-hidden="true"></span>R500 Trade Helper</h1>
+<section>
+<h2>Live chart</h2>
+<div id="chart" style="height:420px;width:100%"><p>The chart shows when you open this page from your web link in Safari.</p></div>
+<p><a id="tv" target="_blank" rel="noopener" style="color:var(--cyan)" href="https://www.tradingview.com/chart/?symbol=FX%3AEURUSD">Open this chart on TradingView</a></p>
+<p class="dim">Chart by TradingView. Your broker’s prices can differ, so type prices from MT5.</p>
+</section>
+<section>
+<h2>Your account</h2>
+<div class="two">
+<label>Money for trading (R)<input id="cap" inputmode="decimal" value="500"></label>
+<label>Account type<select id="acc"><option value="ZAR">Rand (ZAR)</option><option value="USD">Dollar (USD)</option><option value="USC">Cent (USC)</option></select></label>
+<label>USDZAR price in MT5<input id="rate" inputmode="decimal"></label>
+<label>Symbol<select id="sym"><option value="100000">EURUSD or GBPUSD</option><option value="100">XAUUSD (gold)</option><option value="1">BTCUSD</option></select></label>
+<label>Contract size in MT5<input id="size" inputmode="decimal" value="100000"></label>
+<label>Smallest lot<input id="min" inputmode="decimal" value="0.01"></label>
+</div>
+<label id="pcBox" hidden>Symbol’s profit currency in MT5<select id="pc"><option value="">Choose</option><option>USD</option><option>USC</option></select></label>
+</section>
+<section>
+<h2>New trade</h2>
+<div class="two"><button id="buy">Buy</button><button id="sell">Sell</button></div>
+<div class="two" style="margin-top:10px">
+<label>Price now<input id="price" inputmode="decimal"></label>
+<label>Stop distance<input id="dist" inputmode="decimal"></label>
+</div>
+<p class="dim">Stop distance is the gap between the price and your SL, in price units.</p>
+<div id="out" aria-live="polite"></div>
+<button class="go" id="save" hidden>I placed this trade</button>
+<p class="dim">TP hits since your last loss: <b id="wins">0</b></p>
+<button id="reset">Reset TP count</button>
+</section>
+<section id="open" hidden>
+<h2>Open trade</h2>
+<div id="info"></div>
+<label>Price now<input id="now" inputmode="decimal"></label>
+<p id="trail" aria-live="polite"></p>
+<button class="go" id="moved" hidden>I moved the SL</button>
+<p class="dim">When the trade closes, tap the result, then update your money at the top.</p>
+<div class="two"><button id="hit">TP hit</button><button id="lost">Closed at a loss</button></div>
+<button id="other" style="margin-top:10px">Closed in profit before TP</button>
+</section>
+<p class="dim">This page doesn’t read prices or place trades. Set SL and TP on every order in MT5. Profit is never guaranteed.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const keep=['cap','acc','rate','sym','size','min','pc'];
+let s={wins:0,side:1,trade:null},plan=null,next=null;
+try{Object.assign(s,JSON.parse(localStorage.getItem('helper'))||{})}catch(e){}
+keep.forEach(i=>{if(s[i]!=null)$(i).value=s[i]});
+const num=i=>parseFloat($(i).value.replace(/\s/g,'').replace(',','.'));
+const dec=i=>($(i).value.trim().split(/[.,]/)[1]||'').length;
+function store(){keep.forEach(i=>s[i]=$(i).value);try{localStorage.setItem('helper',JSON.stringify(s))}catch(e){}}
+const lv=(n,v,c)=>`<div class="lv" style="border-color:var(--${c})"><span>${n}</span><b>${v}</b></div>`;
+function ladder(t){
+  const rows=[lv('Take profit',t.tp.toFixed(t.d),'up'),lv('Entry',t.entry.toFixed(t.d),'cyan'),lv('Stop loss',t.sl.toFixed(t.d),'down')];
+  return (t.side>0?rows:rows.reverse()).join('');
+}
+function calc(){
+  plan=null;
+  const acc=$('acc').value,pc=$('pc').value;
+  const cap=num('cap'),rate=num('rate'),size=num('size'),mn=num('min'),price=num('price'),dist=num('dist');
+  if(cap<=350)return 'Stop trading. You’re down 30% or more from R500.';
+  if(![cap,rate,size,mn,price,dist].every(v=>v>0))return 'Fill in USDZAR, price and stop distance to see your trade.';
+  if(acc==='USC'&&!pc)return 'Choose the symbol’s profit currency.';
+  if(dist>price*0.2)return 'Stop distance is the gap from the price, not the SL price.';
+  const toRand=acc==='ZAR'?1:acc==='USD'?rate:rate/100;
+  const toAcc=acc==='ZAR'?rate:acc==='USD'?1:pc==='USC'?1:100;
+  const money=cap/toRand,perLot=dist*size*toAcc;
+  const floor=x=>Math.floor(x/mn+1e-9)*mn;
+  const steps=Math.min(s.wins,3);
+  const base=Math.max(mn,floor(money*0.02/perLot));
+  let lot=base+steps*Math.max(mn,floor(base*0.25));
+  lot=Math.min(lot,floor(money*0.05/perLot));
+  if(lot<mn-1e-9)return 'Skip this trade. Even the smallest lot would risk more than 5%.';
+  const side=s.side;
+  plan={side,entry:price,sl:price-side*dist,tp:price+side*dist*(1.5+0.25*steps),lot,trail:dist/1.5,d:Math.max(dec('price'),dec('dist'))};
+  const risk=lot*perLot*toRand;
+  return `<div class="big">${lot.toFixed(2)} lots</div><p class="dim">If SL is hit you lose about R${risk.toFixed(2)} (${(risk/cap*100).toFixed(1)}%), before spread and fees.</p>`+ladder(plan);
+}
+function render(){
+  $('pcBox').hidden=$('acc').value!=='USC';
+  $('buy').classList.toggle('on',s.side===1);
+  $('sell').classList.toggle('on',s.side===-1);
+  $('out').innerHTML=calc();
+  $('wins').textContent=s.wins;
+  $('save').hidden=!plan||!!s.trade;
+  const t=s.trade;
+  $('open').hidden=!t;
+  next=null;
+  if(!t)return;
+  $('info').innerHTML=`<p>${t.side>0?'Buy':'Sell'} ${t.lot.toFixed(2)} lots</p>`+ladder(t);
+  const now=num('now');
+  if(now>0&&(now-t.entry)*t.side>0){
+    const c=+(now-t.side*t.trail).toFixed(t.d);
+    if((c-t.sl)*t.side>0)next=c;
+  }
+  $('trail').textContent=!(now>0)?'Type the price to check your SL.':next!=null?`Move your SL to ${next.toFixed(t.d)}`:'Leave your SL where it is.';
+  $('moved').hidden=next==null;
+}
+const update=()=>{store();render()};
+$('sym').addEventListener('input',e=>$('size').value=e.target.value);
+document.addEventListener('input',update);
+$('buy').onclick=()=>{s.side=1;update()};
+$('sell').onclick=()=>{s.side=-1;update()};
+$('save').onclick=()=>{s.trade=plan;$('now').value='';update()};
+$('moved').onclick=()=>{s.trade.sl=next;update()};
+$('reset').onclick=()=>{s.wins=0;update()};
+const close=w=>{s.wins=w;s.trade=null;update()};
+$('hit').onclick=()=>close(s.wins+1);
+$('lost').onclick=()=>close(0);
+$('other').onclick=()=>close(s.wins);
+render();
+const TV={'100000':'FX:EURUSD','100':'OANDA:XAUUSD','1':'BITSTAMP:BTCUSD'};
+function chart(){
+  const box=$('chart'),symbol=TV[$('sym').value];
+  $('tv').href='https://www.tradingview.com/chart/?symbol='+encodeURIComponent(symbol);
+  const fail=()=>{box.innerHTML='<p>The chart didn’t load. Open your web link in Safari, not a file preview, or use the link below.</p>'};
+  if(!location.protocol.startsWith('http'))return fail();
+  box.innerHTML='<div class="tradingview-widget-container" style="height:100%;width:100%"><div class="tradingview-widget-container__widget" style="height:100%;width:100%"></div></div>';
+  const wrap=box.firstChild,sc=document.createElement('script');
+  sc.src='https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
+  sc.async=true;
+  sc.textContent=JSON.stringify({autosize:true,symbol,interval:'15',timezone:'Africa/Johannesburg',theme:'dark',style:'1',locale:'en',allow_symbol_change:true,support_host:'https://www.tradingview.com'});
+  sc.onerror=fail;
+  wrap.appendChild(sc);
+  setTimeout(()=>{if(box.firstChild===wrap&&!box.querySelector('iframe'))fail()},20000);
+}
+$('sym').addEventListener('change',chart);
+chart();
+</script>
